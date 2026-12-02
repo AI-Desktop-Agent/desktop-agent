@@ -11,3 +11,4 @@ langchain-openai
 langgraph
 langchain-community
 pywin32
+zep-cloud
