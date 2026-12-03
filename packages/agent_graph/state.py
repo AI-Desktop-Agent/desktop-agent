@@ -14,6 +14,7 @@ class HumanInteractionRequest(TypedDict):
 
 class AgentState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
+    memory_context: NotRequired[str]
     human_request: NotRequired[HumanInteractionRequest]
     human_response: NotRequired[str | bool]
     

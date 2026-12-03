@@ -13,6 +13,8 @@ from packages.core.runtime.console_human_interaction import (
 )
 from packages.core.interfaces.speech_to_text_provider import SpeechToTextProvider
 from packages.core.interfaces.text_to_speech_provider import TextToSpeechProvider
+from packages.memory.long_term.models import ConversationScope
+from packages.memory.long_term.service import LongTermMemoryService
 
 
 class AgentRuntime:
@@ -25,11 +27,15 @@ class AgentRuntime:
         recorder: MicrophoneRecorder,
         tts: TextToSpeechProvider,
         human_interaction: HumanInteraction | None = None,
+        memory_service: LongTermMemoryService | None = None,
+        user_id: str = "local-user",
     ):
         self.graph = graph
         self.stt = stt
         self.recorder = recorder
         self.tts = tts
+        self.memory_service = memory_service
+        self.user_id = user_id
         self.human_interaction = (
             human_interaction
             if human_interaction is not None
@@ -74,12 +80,21 @@ class AgentRuntime:
                 print(f"[Agent] Request failed: {exc}")
 
     async def _process_text_async(self, text: str) -> str:
+        scope = ConversationScope(
+            user_id=self.user_id,
+            thread_id=self._thread_id,
+        )
         config = {
             "configurable": {
                 "thread_id": self._thread_id,
-                "user_id": "local-user",
+                "user_id": self.user_id,
             }
         }
+        memory_context = ""
+        if self.memory_service is not None:
+            context = await self.memory_service.get_context(scope, text)
+            memory_context = context.text
+
         snapshot = await self.graph.aget_state(config)
         messages = snapshot.values.get("messages", [])
 
@@ -101,7 +116,10 @@ class AgentRuntime:
 
         updates.append(HumanMessage(content=text))
         result = await self.graph.ainvoke(
-            {"messages": updates},
+            {
+                "messages": updates,
+                "memory_context": memory_context,
+            },
             config=config,
         )
 
@@ -120,7 +138,11 @@ class AgentRuntime:
                 config=config,
             )
 
-        return result["messages"][-1].content
+        response = result["messages"][-1].content
+        if self.memory_service is not None:
+            await self.memory_service.add_turn(scope, text, response)
+
+        return response
 
     async def _resolve_human_interaction(self, request: object) -> str | bool:
         if not isinstance(request, Mapping):

@@ -48,8 +48,10 @@ from packages.agent_graph.builder import agent_graph
 from packages.speech.faster_whisper_stt import FasterWhisperSTT
 from packages.audio.recording.microphone_recorder import MicrophoneRecorder
 from packages.speech.tts.pyttsx3_tts import Pyttsx3TTS
+from packages.memory.long_term.factory import create_zep_memory_service
 
 def main():
+    memory_service = create_zep_memory_service()
     stt = FasterWhisperSTT()
     tts = Pyttsx3TTS(rate=175, volume=1.0)
     recorder = MicrophoneRecorder()
@@ -58,7 +60,8 @@ def main():
         graph=agent_graph,
         stt=stt,
         recorder=recorder,
-        tts=tts
+        tts=tts,
+        memory_service=memory_service,
     )
     obj.run()
 
