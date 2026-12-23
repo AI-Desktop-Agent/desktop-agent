@@ -1,4 +1,7 @@
+import asyncio
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from langchain_core.tools import tool
 
@@ -6,20 +9,21 @@ from packages.security.registry import secure_tool
 from packages.tools.file_system.path_clarification import is_path_valid
 
 
-ALLOWED_OPERATIONS = {
-    "read": "medium",
-    "write": "high",
-    "delete": "destructive",
-    "update": "high",
-    "create": "high",
-}
+@dataclass(frozen=True)
+class FileOperation:
+    handler: Callable[..., dict]
+    risk: str
+    requires_content: bool = False
 
 
 def _risk(args: dict) -> str:
     operation = args.get("operation")
-    if not isinstance(operation, str) or operation not in ALLOWED_OPERATIONS:
+    if not isinstance(operation, str):
         return "blocked"
-    return ALLOWED_OPERATIONS[operation]
+    operation_spec = FILE_OPERATIONS.get(operation)
+    if operation_spec is None:
+        return "blocked"
+    return operation_spec.risk
 
 
 @secure_tool(risk=_risk)
@@ -28,20 +32,20 @@ async def file_system_tool(operation: str, path: str, content: str | None = None
     """Perform a file operation on a path within the configured directories.
 
     Args:
-        operation (str): The operation to perform. Must be one of "read", "write", "delete", "update", or "create".
+        operation (str): The registered operation to perform.
         path (str): The file system path to operate on.
-        content (str | None): Content for "write" or "update" operations.
+        content (str | None): Optional content required by some operations.
 
     Returns:
         dict: A dictionary containing the result of the operation.
     """
-    if not isinstance(operation, str) or operation not in ALLOWED_OPERATIONS:
+    if not isinstance(operation, str) or operation not in FILE_OPERATIONS:
         return {
             "success": False,
             "status": "invalid_operation",
             "message": (
                 "Operation must be one of "
-                f"{', '.join(ALLOWED_OPERATIONS)}."
+                f"{', '.join(FILE_OPERATIONS)}."
             ),
         }
 
@@ -60,28 +64,20 @@ async def file_system_tool(operation: str, path: str, content: str | None = None
             "message": f"Path '{path}' is outside the configured directories.",
         }
 
-    if operation == "read":
-        final = _read_file(path_obj)
-    elif operation == "create":
-        final = _create_file(path_obj)
-    elif operation == "write":
-        if content is None:
-            return {
-                "success": False,
-                "status": "missing_content",
-                "message": "Content must be provided for write operation.",
-            }
-        final = _write_file(path_obj, content)
-    elif operation == "delete":
-        final = _delete_file(path_obj)
-    elif operation == "update":
-        if content is None:
-            return {
-                "success": False,
-                "status": "missing_content",
-                "message": "Content must be provided for update operation.",
-            }
-        final = _update_file(path_obj, content)
+    operation_spec = FILE_OPERATIONS[operation]
+    if operation_spec.requires_content and content is None:
+        return {
+            "success": False,
+            "status": "missing_content",
+            "message": f"Content must be provided for {operation} operation.",
+        }
+
+    handler_args = (
+        (path_obj, content)
+        if operation_spec.requires_content
+        else (path_obj,)
+    )
+    final = await asyncio.to_thread(operation_spec.handler, *handler_args)
 
     if final["success"]:
         result = {
@@ -89,7 +85,7 @@ async def file_system_tool(operation: str, path: str, content: str | None = None
             "status": "success",
             "message": final["info"],
         }
-        if operation == "read":
+        if "content" in final:
             result["content"] = final["content"]
         return result
     return {
@@ -249,3 +245,12 @@ def _read_file(path: Path) -> dict:
         "info": f"The file with path {path} read successfully",
         "content": content,
     }
+
+
+FILE_OPERATIONS = {
+    "read": FileOperation(_read_file, risk="medium"),
+    "create": FileOperation(_create_file, risk="high"),
+    "write": FileOperation(_write_file, risk="high", requires_content=True),
+    "delete": FileOperation(_delete_file, risk="destructive"),
+    "update": FileOperation(_update_file, risk="high", requires_content=True),
+}

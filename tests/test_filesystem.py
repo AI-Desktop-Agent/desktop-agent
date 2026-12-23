@@ -1,13 +1,18 @@
 import asyncio
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from packages.tools.file_system import path_clarification
-from packages.tools.file_system.filesystem_tool import file_system_tool
+from packages.tools.file_system.filesystem_tool import (
+    FILE_OPERATIONS,
+    FileOperation,
+    file_system_tool,
+)
 
 
 async def _run_crud_operations(file_path):
@@ -90,6 +95,45 @@ def test_file_system_requires_content_for_write_and_update(tmp_path, monkeypatch
             assert result["status"] == "missing_content"
 
     asyncio.run(run_operations())
+
+
+def test_file_system_handler_does_not_block_event_loop(tmp_path, monkeypatch):
+    monkeypatch.setattr(path_clarification, "AVAILABLE_PATHS", (tmp_path,))
+    loop_callback_fired = threading.Event()
+    handler_released = threading.Event()
+    handler_observations = []
+
+    def blocking_handler(_path):
+        assert _path == tmp_path / "test.txt"
+        handler_released.wait(timeout=1)
+        handler_observations.append(loop_callback_fired.is_set())
+        return {"success": True, "info": "Handler completed."}
+
+    monkeypatch.setitem(
+        FILE_OPERATIONS,
+        "test_blocking",
+        FileOperation(blocking_handler, risk="high"),
+    )
+
+    async def run_operation():
+        loop = asyncio.get_running_loop()
+
+        def release_handler():
+            loop_callback_fired.set()
+            handler_released.set()
+
+        loop.call_later(0.01, release_handler)
+        return await file_system_tool.ainvoke(
+            {
+                "operation": "test_blocking",
+                "path": str(tmp_path / "test.txt"),
+            }
+        )
+
+    result = asyncio.run(run_operation())
+
+    assert result["success"] is True
+    assert handler_observations == [True]
 
 
 async def main():

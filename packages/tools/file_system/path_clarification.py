@@ -1,7 +1,8 @@
+import os
 from pathlib import Path
 
 AVAILABLE_PATHS = (
-    Path(r"C:\Users\Manpreet Singh\OneDrive\Desktop\desktop agent test dir"),
+    Path(path.strip()) for path in os.getenv("AVAILABLE_PATHS", "").split(",") if path.strip()
 )
 
 def is_path_valid(path: Path, operation: str) -> bool:
